@@ -15,7 +15,7 @@ import numpy as np
 import requests
 
 from .config import AgentConfig, CalibrationConfig, VLMConfig
-from .geometry3d import build_tray_envelope_3d
+from .geometry3d import build_tray_envelope_3d, estimate_object_geometry_3d
 from .hardware import draw_tray_overlay
 
 # 已标定的高速颜色通道（仅用于快捷匹配与 OpenCV 离线兜底；任意新物体走 VLM）
@@ -60,9 +60,10 @@ class DetectedObject:
     source: str = "opencv"
     lab_proto: tuple[float, float, float] | None = None
     color_hint: str | None = None
+    geometry_3d: dict[str, Any] | None = None
 
     def to_public_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "label": self.label,
             "category": self.category,
             "x_m": round(float(self.x_m), 4),
@@ -74,6 +75,10 @@ class DetectedObject:
             "in_container": bool(self.in_container),
             "source": self.source,
         }
+        if self.geometry_3d is not None:
+            out["size_m"] = self.geometry_3d["size_m"]
+            out["top_z_m"] = self.geometry_3d["top_z_m"]
+        return out
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -551,12 +556,20 @@ class PerceptionEngine:
             x_m, y_m = (0.0, 0.0) if is_wrist else pixel_to_base_xy(u, v, tray_info, self.cal)
             if best_color is None or area > best_color.area:
                 label = "红色方块" if cname == "red" else "橙色方块"
+                box_px = (int(x), int(y), int(x + bw), int(y + bh))
+                geom = (
+                    None
+                    if is_wrist
+                    else estimate_object_geometry_3d(
+                        box_px, x_m, y_m, self.cal, in_container=False
+                    ).to_public_dict()
+                )
                 best_color = DetectedObject(
                     label=label,
                     category="object",
                     u=u,
                     v=v,
-                    box_px=(int(x), int(y), int(x + bw), int(y + bh)),
+                    box_px=box_px,
                     x_m=x_m,
                     y_m=y_m,
                     area=area,
@@ -565,6 +578,7 @@ class PerceptionEngine:
                     source="opencv",
                     lab_proto=sample_lab_proto(bgr, u, v),
                     color_hint=cname,
+                    geometry_3d=geom,
                 )
         if best_color is not None:
             return best_color
@@ -607,12 +621,20 @@ class PerceptionEngine:
                 u, v = float(M["m10"] / M["m00"]), float(M["m01"] / M["m00"])
                 x_m, y_m = (0.0, 0.0) if is_wrist else pixel_to_base_xy(u, v, tray_info, self.cal)
                 if best is None or area > best.area:
+                    box_px = (int(x), int(y), int(x + bw), int(y + bh))
+                    geom = (
+                        None
+                        if is_wrist
+                        else estimate_object_geometry_3d(
+                            box_px, x_m, y_m, self.cal, in_container=False
+                        ).to_public_dict()
+                    )
                     best = DetectedObject(
                         label="白色方块",
                         category="object",
                         u=u,
                         v=v,
-                        box_px=(int(x), int(y), int(x + bw), int(y + bh)),
+                        box_px=box_px,
                         x_m=x_m,
                         y_m=y_m,
                         area=area,
@@ -621,6 +643,7 @@ class PerceptionEngine:
                         source="opencv",
                         lab_proto=sample_lab_proto(bgr, u, v),
                         color_hint="white",
+                        geometry_3d=geom,
                     )
             return best
 
@@ -814,6 +837,13 @@ class PerceptionEngine:
             area = float(max(1, (x2 - x1) * (y2 - y1)))
             angle_deg = extract_box_angle(bgr, (x1, y1, x2, y2)) if is_wrist else 0.0
             proto = sample_lab_proto(bgr, u, v)
+            geom = (
+                estimate_object_geometry_3d(
+                    (x1, y1, x2, y2), x_m, y_m, self.cal, in_container=in_container
+                ).to_public_dict()
+                if (not is_wrist and category == "object")
+                else None
+            )
             out.append(
                 DetectedObject(
                     label=label,
@@ -829,6 +859,7 @@ class PerceptionEngine:
                     source=source_name,
                     lab_proto=proto,
                     color_hint=_resolve_color_hint(label),
+                    geometry_3d=geom,
                 )
             )
         return out

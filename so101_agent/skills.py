@@ -1052,12 +1052,18 @@ class SO101Skills:
             ori_weight=0.20,
             speed_scale=0.90,
         )
+        height_m = float(cal.cube_height_m)
+        if seed_obj is not None and isinstance(seed_obj.geometry_3d, dict):
+            size_m = seed_obj.geometry_3d.get("size_m")
+            if isinstance(size_m, list) and len(size_m) == 3:
+                height_m = float(size_m[2])
         meta: dict[str, Any] = {
             "xy": exact_xy,
             "angle_deg": angle_deg,
             "q_roll": q_roll,
             "ovh_uv": ovh_uv,
             "color_hint": color_hint,
+            "height_m": height_m,
         }
         self._exact_xy_cache[query] = meta
         return meta
@@ -1190,7 +1196,8 @@ class SO101Skills:
                 return False
 
             g_hold = self._active_g_hold if self._active_g_hold is not None else float(self.ctrl.read_grip())
-            release_z = cal.grasp_z + int(level) * cal.cube_height_m + cal.stack_clearance_m
+            base_h = float(base_meta.get("height_m", cal.cube_height_m))
+            release_z = cal.grasp_z + int(level) * base_h + cal.stack_clearance_m
             approach_z = max(cal.lift_z, release_z + 0.075)
             pre_drop_z = release_z + 0.030
 

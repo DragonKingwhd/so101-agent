@@ -276,3 +276,87 @@ def build_tray_envelope_3d(tray_2d: dict[str, Any], cal: CalibrationConfig) -> T
         gripper_clearance_z_m=float(cal.tray_gripper_clearance_z_m),
         cube_height_m=float(cal.cube_height_m),
     )
+
+
+@dataclass
+class ObjectGeometry3D:
+    """轻量级物体 3D 几何估计结果（尺寸、顶面高度与自适应夹持参数）。"""
+
+    center_xyz: np.ndarray
+    size_xyz: np.ndarray
+    top_z_m: float
+    grip_width_m: float
+    recommended_grip_open: float
+    recommended_min_grip: float
+    method: str = "overhead_footprint"
+
+    def to_public_dict(self) -> dict[str, Any]:
+        return {
+            "center_xyz": [round(float(v), 4) for v in self.center_xyz],
+            "size_m": [round(float(v), 4) for v in self.size_xyz],
+            "top_z_m": round(float(self.top_z_m), 4),
+            "grip_width_m": round(float(self.grip_width_m), 4),
+            "recommended_grip_open": round(float(self.recommended_grip_open), 1),
+            "recommended_min_grip": round(float(self.recommended_min_grip), 1),
+            "method": self.method,
+        }
+
+
+def estimate_object_geometry_3d(
+    box_px: tuple[int, int, int, int],
+    x_m: float,
+    y_m: float,
+    cal: CalibrationConfig,
+    *,
+    in_container: bool = False,
+    wrist_box_px: tuple[int, int, int, int] | None = None,
+    wrist_z_m: float | None = None,
+    height_hint_m: float | None = None,
+) -> ObjectGeometry3D:
+    """结合俯视框（可选腕部双视角尺度三角化）估计物体 3D 尺寸、顶面高度与自适应夹爪开度。"""
+    x1, y1, x2, y2 = box_px
+    bw = max(1.0, float(x2 - x1))
+    bh = max(1.0, float(y2 - y1))
+    s = float(cal.overhead_m_per_px)
+    raw_size_y = bw * s
+    raw_size_x = bh * s
+
+    desk_z = float(cal.grasp_z - 0.5 * cal.cube_height_m)
+    z_base = float(cal.tray_floor_z_m) if in_container else desk_z
+
+    if height_hint_m is not None:
+        height_m = float(np.clip(height_hint_m, 0.008, 0.100))
+        method = "hint"
+    elif wrist_box_px is not None and wrist_z_m is not None:
+        wx1, wy1, wx2, wy2 = wrist_box_px
+        w_px = max(10.0, 0.5 * (float(wx2 - wx1) + float(wy2 - wy1)))
+        ref_w = max(0.008, min(raw_size_x, raw_size_y))
+        f_wrist = 520.0
+        dist_cam_to_top = f_wrist * ref_w / w_px
+        height_m = float(np.clip((float(wrist_z_m) - dist_cam_to_top) - desk_z, 0.010, 0.085))
+        method = "dual_view_scale"
+    else:
+        height_m = float(np.clip(min(raw_size_x, raw_size_y), 0.015, 0.060))
+        method = "overhead_footprint"
+
+    cam_h = max(0.15, float(cal.overhead_cam_height_m))
+    persp_scale = max(0.65, (cam_h - height_m) / cam_h)
+    size_x = raw_size_x * persp_scale
+    size_y = raw_size_y * persp_scale
+    top_z_m = z_base + height_m
+    center_xyz = np.array([float(x_m), float(y_m), z_base + 0.5 * height_m], dtype=np.float64)
+
+    grip_width_m = min(size_x, size_y)
+    # my_follower: ~0.065m 对应 70% 开度 (~1077 pct/m)
+    recommended_grip_open = float(np.clip((grip_width_m + 0.018) * 1077.0, 38.0, 75.0))
+    recommended_min_grip = float(np.clip(grip_width_m * 1077.0 * 0.35, 4.5, 18.0))
+
+    return ObjectGeometry3D(
+        center_xyz=center_xyz,
+        size_xyz=np.array([size_x, size_y, height_m], dtype=np.float64),
+        top_z_m=top_z_m,
+        grip_width_m=grip_width_m,
+        recommended_grip_open=recommended_grip_open,
+        recommended_min_grip=recommended_min_grip,
+        method=method,
+    )
