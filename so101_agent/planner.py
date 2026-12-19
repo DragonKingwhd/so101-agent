@@ -40,6 +40,8 @@ SKILLS_API_DOC = """你可以使用且只能使用全局对象 `skills` 上的�
   移动到安全工作空间坐标。
 - `skills.move_relative(dx_m=0.0, dy_m=0.0, dz_m=0.0) -> None`
   相对当前位置平移（`+X` 向前, `+Y` 向左, `-Y` 向右, `+Z` 向上）。
+- `skills.check_reachability(x_m: float, y_m: float, z_m=0.03, in_container=False) -> dict`
+  纯运动学可达性预检（不驱动电机），返回 `reachable`, `pos_err_m`, `reason`。
 - `skills.park() -> None`
   结束任务安全折叠回待机位。
 
@@ -66,6 +68,7 @@ _ALLOWED_SKILLS_METHODS = frozenset(
         "push",
         "move_to",
         "move_relative",
+        "check_reachability",
         "park",
     }
 )

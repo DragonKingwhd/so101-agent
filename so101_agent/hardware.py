@@ -328,6 +328,36 @@ class SO101Controller:
             q_seed, T, position_weight=1.0, orientation_weight=ori_weight
         )
 
+    def check_reachability(
+        self,
+        xyz: np.ndarray,
+        *,
+        q_seed: np.ndarray | None = None,
+        ori_weight: float = 0.25,
+        tilt_deg: float = 0.0,
+        pos_tol_m: float = 0.015,
+    ) -> dict[str, Any]:
+        """纯运动学可达性预检（不驱动任何电机），提前识别越界或高 IK 残差点位。"""
+        pos = np.asarray(xyz, dtype=np.float64)
+        ws_x = self.cal.workspace_x
+        ws_y = self.cal.workspace_y
+        in_bounds = bool(
+            (ws_x[0] - 0.010) <= float(pos[0]) <= (self.cal.container_x_clip[1] + 0.015)
+            and (ws_y[0] - 0.010) <= float(pos[1]) <= (ws_y[1] + 0.010)
+            and -0.032 <= float(pos[2]) <= 0.180
+        )
+        q_sol = self.ik(pos, q_seed=q_seed, ori_weight=ori_weight, tilt_deg=tilt_deg)
+        p_fk = self.fk(q_sol)
+        pos_err_m = float(np.linalg.norm(p_fk - pos))
+        reachable = bool(in_bounds and pos_err_m <= float(pos_tol_m))
+        reason = "ok" if reachable else ("out_of_workspace" if not in_bounds else f"ik_err={pos_err_m:.4f}m")
+        return {
+            "reachable": reachable,
+            "pos_err_m": round(pos_err_m, 4),
+            "q_sol": [round(float(v), 2) for v in q_sol],
+            "reason": reason,
+        }
+
     def move_l(
         self,
         xyz: np.ndarray,

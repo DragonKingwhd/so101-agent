@@ -61,6 +61,31 @@ class SO101Skills:
         except Exception:
             pass
 
+    def record_episode_step(self, step: dict[str, Any]) -> None:
+        """追加标准 JSONL 轨迹步骤到 logs/episodes.jsonl，供复盘或后续微调使用。"""
+        try:
+            payload = {"ts": round(time.time(), 3), **step}
+            with open(self.log_dir / "episodes.jsonl", "a", encoding="utf-8") as fp:
+                fp.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+
+    def check_reachability(
+        self,
+        x_m: float,
+        y_m: float,
+        z_m: float = 0.03,
+        in_container: bool = False,
+    ) -> dict[str, Any]:
+        """纯运动学预检目标坐标是否可达（不驱动电机）。"""
+        tilt_deg = float(self.cal.container_tilt_deg) if in_container else 0.0
+        ori_w = 0.15 if in_container else 0.25
+        return self.ctrl.check_reachability(
+            np.array([float(x_m), float(y_m), float(z_m)], dtype=np.float64),
+            ori_weight=ori_w,
+            tilt_deg=tilt_deg,
+        )
+
     def _choose_wrist_roll(
         self,
         q_roll_now: float,
@@ -667,6 +692,32 @@ class SO101Skills:
                         "q_before_descend": [round(float(v), 2) for v in q_before_descend],
                         "q_grasp": [round(float(v), 2) for v in q_grasp],
                         "pan_jump_deg": round(pan_jump_deg, 2),
+                    }
+                )
+                if attempt < max_retries:
+                    self.ctrl.move_l(
+                        np.array([target_xy[0], target_xy[1], retry_z]),
+                        grip_target=grip_open_cmd,
+                        ori_weight=ori_w,
+                        tilt_deg=tilt_deg,
+                        speed_scale=0.80,
+                    )
+                    continue
+                return False
+
+            fk_err = float(np.linalg.norm(self.ctrl.fk(q_grasp) - grasp_xyz))
+            if fk_err > 0.022:
+                print(f"  ⚠️ 拦截不可达抓取点 (IK 残差={fk_err * 1000:.1f}mm > 22mm)，放弃本次下探")
+                self._write_pick_trace(
+                    {
+                        "target": query,
+                        "attempt": attempt,
+                        "in_container": in_container,
+                        "status": "abort_unreachable",
+                        "est_xy": [round(est_x, 4), round(est_y, 4)],
+                        "target_xy": [round(float(target_xy[0]), 4), round(float(target_xy[1]), 4)],
+                        "grasp_xyz": [round(float(v), 4) for v in grasp_xyz],
+                        "fk_err_m": round(fk_err, 4),
                     }
                 )
                 if attempt < max_retries:
