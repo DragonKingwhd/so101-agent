@@ -21,6 +21,7 @@ from so101_agent.hardware import (
     request_stop,
     reset_stop,
 )
+from so101_agent.harness import ToolHarness
 from so101_agent.perception import PerceptionEngine, build_vlm_client
 from so101_agent.planner import System2Planner, UnsafePlanError
 from so101_agent.server import CommandQueueServer, get_lan_ip
@@ -105,6 +106,11 @@ def main() -> int:
     parser.add_argument("--cmd", default=None, help="单次执行的自然语言指令")
     parser.add_argument("--backend", choices=["gemini", "openai_compat", "opencv"], default=None)
     parser.add_argument("--no-fast-rule", action="store_true", help="禁用本地规则直通，强制走单次融合 VLM")
+    parser.add_argument(
+        "--agent-loop",
+        action="store_true",
+        help="启用 Robota-Harness 多轮闭环原生工具调用模式（每步看图→调原语→校验→恢复）",
+    )
     parser.add_argument("--port", default=None, help="覆盖配置文件中的串口路径")
     parser.add_argument("--confirm", action="store_true", help="执行前人工确认 [Y/n]（默认直接执行）")
     parser.add_argument("--auto", action="store_true", help="兼容参数（现已默认直接执行）")
@@ -200,6 +206,19 @@ def main() -> int:
             if server is not None:
                 server.set_status("running", inst)
             try:
+                if args.agent_loop and vlm is not None:
+                    print(f"▶ [Harness 多轮闭环] {inst}")
+                    h_res = ToolHarness(cfg, vlm, perception, skills, verbose=args.verbose).run(inst)
+                    elapsed = time.monotonic() - t_start
+                    if h_res["ok"]:
+                        msg = f"✅ 完成 ({elapsed:.1f}s, {h_res['turns']}轮): {h_res['final_message'] or inst}"
+                    else:
+                        msg = f"❌ 中断 ({elapsed:.1f}s, {h_res['turns']}轮): {h_res['error']}"
+                    print(msg)
+                    if server is not None:
+                        server.append_log(msg)
+                    return
+
                 overhead, tray_info = skills.prepare_overhead_frame()
                 try:
                     res_plan = planner.scan_and_plan(

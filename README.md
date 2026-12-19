@@ -14,10 +14,11 @@
 - `assets/so101/`：自包含 URDF 与 STL 网格（无外部路径依赖）
 - `so101_agent/hardware.py`：跨 macOS / Linux 自动串口与双摄录屏管理
 - `so101_agent/perception.py`：VLM + 本地毫秒级 Lab/OpenCV 跟踪
-- `so101_agent/geometry3d.py`：真实 3D 中空料盒包络、四壁碰撞检测与透视 3D 线框 HUD
+- `so101_agent/geometry3d.py`：真实 3D 中空料盒包络、四壁碰撞检测、透视 3D 线框 HUD 与轻量物体 3D 尺寸/顶高估计（`size_m` / `top_z_m`）
+- `so101_agent/harness.py`：Robota-Harness 风格多轮闭环原生工具调用执行器（`--agent-loop`）
 - `so101_agent/voice.py`：自适应 VAD、人声频带门限与结构化防幻觉 Gemini 语音转写
 - `so101_agent/server.py`：持续监听 Web/HTTP 控制台（支持录音转写与快捷指令）
-- `so101_agent/skills.py`：安全抓取（含盒内防撞/防过载保护）、放置、摞放/摞塔、轻推、扫描原语
+- `so101_agent/skills.py`：安全抓取（含盒内防撞/防过载与 IK 可达性预检）、放置、摞放/摞塔、轻推、扫描与 `logs/episodes.jsonl` 轨迹沉淀
 - `so101_agent/planner.py`：自然语言 -> 安全 Python 脚本 + AST 沙箱
 - `scripts/discover_hardware.py`：串口和双摄探测工具
 - `scripts/setup_jetson.sh`：Jetson Orin Nano Super 一键安装脚本
@@ -30,6 +31,9 @@ cd so101_agent
 
 # 交互式自然语言控制（默认极速直接执行；加 --confirm 手动确认，-v 查看详情）
 python cli.py
+
+# Robota-Harness 多轮闭环原生工具调用模式（每步看图→调原语→校验→恢复，记录 logs/episodes.jsonl）
+python cli.py --agent-loop
 
 # 本机麦克风持续语音监听（嘈杂环境可加唤醒词与提高阈值）
 python cli.py --voice
