@@ -1,0 +1,112 @@
+# SO-101 通用 VLM + 技能原语 + System 2 自然语言编程执行配置
+# 所有相对路径均相对于项目根目录 (so101_agent/) 解析，可直接整目录拷贝到 Jetson Orin Nano Super。
+
+robot:
+  port: "auto"                    # auto | /dev/so101_follower | /dev/ttyACM0 | /dev/cu.usbmodem...
+  follower_serial: "5B79083043"   # 自动按 USB 序列号识别从臂，跨 macOS / Linux 通用
+  robot_id: "my_follower"
+  calibration_dir: "config"       # 内含 my_follower.json，无需在 Jetson 上重复校准从臂
+  urdf_path: "assets/so101/so101_new_calib.urdf"
+  max_speed_rad_s: 0.90           # 硬上限 1.00 rad/s
+  control_hz: 40.0
+  num_read_retries: 5
+  stall_deg: 15.0
+
+cameras:
+  overhead: 0                     # 支持整数索引 (0/1) 或 Linux 设备路径 (/dev/video0 或 /dev/v4l/by-id/...)
+  wrist: 1
+  width: 640
+  height: 480
+  fps: 12.0
+  record_video: true
+  log_dir: "logs"
+
+vlm:
+  backend: "gemini"               # gemini | openai_compat | opencv
+  gemini_model: "gemini-4-hydrogen"
+  thinking_level: "low"           # low | medium | high（low 延迟最低）
+  fast_rule_router: true          # 已知目标走 <20ms 本地 OpenCV + 规则直通，开放词汇/复杂指令自动切单次融合 VLM
+  # Jetson Orin Nano Super 100% 离线本地 VLM 示例（Ollama / vLLM）:
+  openai_base_url: "http://127.0.0.1:11434/v1"
+  openai_model: "qwen2.5vl:7b"
+  openai_api_key_env: "VLM_API_KEY"
+  timeout_s: 45.0
+
+calibration:
+  # 实测标定的安全位姿（关节角，度）
+  home_rest_deg: [6.0, -88.0, 97.0, 60.0, -3.0]
+  pre_park_deg: [0.0, -48.0, 48.0, 20.0, 0.0]
+  scan_deg: [28.0, -48.0, 48.0, 20.0, 0.0]
+
+  # 笛卡尔关键位姿（米，基座坐标系: +X 向前, +Y 向左, +Z 向上）
+  search_xyz: [0.195, 0.085, 0.085]
+  align_z: 0.032
+  grasp_z: -0.018
+  lift_z: 0.130
+  tray_over_xyz: [0.295, 0.128, 0.138]
+  tray_drop_xyz: [0.295, 0.128, 0.088]
+
+  # 工作空间安全限位（米）
+  workspace_x: [0.050, 0.280]
+  workspace_y: [-0.150, 0.240]
+  pick_x_clip: [0.060, 0.260]
+  pick_y_clip: [-0.060, 0.230]
+  tray_x_clip: [0.250, 0.325]
+  tray_y_clip: [0.040, 0.210]
+  container_x_clip: [0.200, 0.330]
+  container_tilt_deg: -22.0
+  container_hover_z: 0.095
+  container_grasp_z: -0.006
+  container_grip_open: 48.0       # 盒内收窄张开度 (~4.4cm)，防止固定爪跨出料盒侧壁
+  container_min_grasp_grip: 6.0   # 盒内最小有效夹持开度 (25mm 方块实测 13~15%；3mm 盒壁仅 3.2%)
+  desk_place_z: 0.022
+
+  # 俯视像素 -> 基座 XY 线性标定（以料盒中心为锚点）
+  default_tray_center_uv: [316.0, 103.0]
+  tray_anchor_xy: [0.252, 0.128]
+  tray_drop_anchor_uv: [300.0, 103.0]
+  tray_drop_anchor_xy: [0.295, 0.140]
+  overhead_m_per_px: 0.00072
+  overhead_arm_mask_x_min: 455
+  overhead_desk_y_max: 425
+  tray_detect_max_y: 235
+  tray_inset_px: 24
+
+  # 腕部视觉伺服（640x480 MJPG）
+  wrist_target_uv: [307.0, 215.0]
+  init_j_xy_uv:
+    - [0.0, -4000.0]
+    - [-2000.0, 0.0]
+  servo_coarse_gain: 0.45
+  servo_fine_gain: 0.38
+  servo_coarse_switch_px: 30.0
+  servo_fine_x_comp_m: -0.012
+  servo_tol_px: 25.0
+  servo_max_iters: 15
+  servo_coarse_max_step_m: 0.032
+  servo_fine_max_step_m: 0.018
+  wrist_roll_limit_deg: 85.0
+
+  # 夹爪标定（my_follower: 0~100）
+  grip_open: 70.0
+  grip_closed: 0.0
+  grip_empty_closed: 0.8
+  grip_n_steps: 20
+  grip_settle_s: 0.06
+  grip_stall_steps: 3
+  grip_hold_extra_frac: 0.12
+
+  # 连续投放 Y 偏移，避免新方块砸飞已入盒方块
+  drop_y_offsets: [0.045, -0.032, 0.0]
+  verify_diff_area_min: 450.0
+  verify_color_delta_min: 200.0
+  # 摞放参数（默认 25mm 方块 + 3mm 轻放余量）
+  cube_height_m: 0.025
+  stack_clearance_m: 0.0
+  # 3D 料盒实体包络参数（米，基座坐标系）
+  tray_floor_z_m: -0.025
+  tray_wall_height_m: 0.052
+  tray_wall_thickness_m: 0.016
+  tray_gripper_radius_m: 0.026
+  tray_gripper_clearance_z_m: 0.086
+  overhead_cam_height_m: 0.44
